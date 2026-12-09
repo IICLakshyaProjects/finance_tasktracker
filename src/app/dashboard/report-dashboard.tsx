@@ -36,6 +36,7 @@ type UserRecord = {
 };
 
 type DashboardReportProps = {
+  branchHeadNames: string[];
   responses: ResponseRecord[];
   users: UserRecord[];
 };
@@ -303,9 +304,39 @@ function getTodayInputValue() {
   return `${year}-${month}-${day}`;
 }
 
-function normalizeResponseRows(responses: ResponseRecord[]) {
+function isAdminUser(user: UserRecord) {
+  return user.role.trim().toUpperCase() === "ADMIN";
+}
+
+// Only regular users appear in the report: admins and campus (branch) heads are left out.
+function buildNonReportableIdentities(users: UserRecord[], branchHeadNames: string[]) {
+  return new Set(
+    [
+      ...users.filter(isAdminUser).flatMap((user) => [user.username, user.email]),
+      ...branchHeadNames,
+    ]
+      .map(normalizeIdentity)
+      .filter(Boolean),
+  );
+}
+
+function isReportableUser(user: UserRecord, nonReportableIdentities: Set<string>) {
+  return (
+    !isAdminUser(user) &&
+    ![user.username, user.email, user.name].some((identity) =>
+      nonReportableIdentities.has(normalizeIdentity(identity)),
+    )
+  );
+}
+
+function normalizeResponseRows(responses: ResponseRecord[], nonReportableIdentities: Set<string>) {
   return responses
     .filter((item) => !isExcludedResponseIdentity(item.agentUsername, item.name))
+    .filter(
+      (item) =>
+        !nonReportableIdentities.has(normalizeIdentity(item.agentUsername)) &&
+        !nonReportableIdentities.has(normalizeIdentity(item.name)),
+    )
     .map<NormalizedReportRow>((item) => {
       const status = item.status.trim().toLowerCase();
       const categoryLabel =
@@ -341,7 +372,6 @@ function buildPendingRows(users: UserRecord[], responseRows: NormalizedReportRow
 
   return users
     .filter((user) => user.status.trim().toUpperCase() !== "DISABLED")
-    .filter((user) => user.role.trim().toUpperCase() !== "ADMIN")
     .filter((user) => !isExcludedResponseIdentity(user.username, user.email, user.name))
     .filter((user) => {
       const identities = [user.username, user.email, user.name ?? ""];
@@ -367,7 +397,6 @@ function buildPendingRows(users: UserRecord[], responseRows: NormalizedReportRow
 function buildEmployeeSeedRows(users: UserRecord[]) {
   return users
     .filter((user) => user.status.trim().toUpperCase() !== "DISABLED")
-    .filter((user) => user.role.trim().toUpperCase() !== "ADMIN")
     .filter((user) => !isExcludedResponseIdentity(user.username, user.email, user.name))
     .map<NormalizedReportRow>((user) => ({
       responseDate: "",
@@ -506,7 +535,15 @@ function buildGroups(rows: NormalizedReportRow[]) {
     }));
 }
 
-export function DashboardReport({ responses, users }: DashboardReportProps) {
+export function DashboardReport({ branchHeadNames, responses, users: allUsers }: DashboardReportProps) {
+  const nonReportableIdentities = useMemo(
+    () => buildNonReportableIdentities(allUsers, branchHeadNames),
+    [allUsers, branchHeadNames],
+  );
+  const users = useMemo(
+    () => allUsers.filter((user) => isReportableUser(user, nonReportableIdentities)),
+    [allUsers, nonReportableIdentities],
+  );
   const [metricMode, setMetricMode] = useState<MetricMode>("time");
   const [periodMode, setPeriodMode] = useState<PeriodMode>("custom");
   const today = getTodayInputValue();
@@ -543,7 +580,10 @@ export function DashboardReport({ responses, users }: DashboardReportProps) {
     };
   }, []);
 
-  const responseRows = useMemo(() => normalizeResponseRows(responses), [responses]);
+  const responseRows = useMemo(
+    () => normalizeResponseRows(responses, nonReportableIdentities),
+    [nonReportableIdentities, responses],
+  );
 
   const dateFilteredResponses = useMemo(() => {
     const from = dateFrom.trim();
