@@ -1,7 +1,7 @@
 import { redirect } from "next/navigation";
 
 import { getSession } from "@/lib/auth";
-import { listResponses, listUsers } from "@/lib/db";
+import { listBranchHeads, listResponses, listUsers } from "@/lib/db";
 import { DashboardReport } from "./report-dashboard";
 
 export const metadata = {
@@ -20,10 +20,15 @@ export default async function DashboardPage() {
     redirect("/admin/login");
   }
 
-  const [responses, users] = await Promise.all([listResponses(), listUsers()]);
+  const [responses, users, branchHeads] = await Promise.all([
+    listResponses(),
+    listUsers(),
+    listBranchHeads(),
+  ]);
 
   return (
     <DashboardReport
+      branchHeadNames={branchHeads.map((branchHead) => branchHead.name)}
       responses={responses.map((response) => ({
         id: response.id,
         agentUsername: response.agentUsername,
